@@ -1,0 +1,22 @@
+{
+ "Registrar": {
+  "location": "Administration 120",
+  "hours": {"Mon": ["09:00", "16:30"], "Tue": ["09:00", "16:30"], "Wed": ["09:00", "16:30"], "Thu": ["09:00", "16:30"], "Fri": ["09:00", "16:30"], "Sat": null, "Sun": null}
+ },
+ "Academic Advising Center": {
+  "location": "Student Center 204",
+  "hours": {"Mon": ["09:00", "18:00"], "Tue": ["09:00", "18:00"], "Wed": ["09:00", "18:00"], "Thu": ["09:00", "18:00"], "Fri": ["09:00", "15:00"], "Sat": null, "Sun": null}
+ },
+ "Student Financial Services": {
+  "location": "Administration 115",
+  "hours": {"Mon": ["09:00", "16:00"], "Tue": ["09:00", "16:00"], "Wed": ["09:00", "16:00"], "Thu": ["09:00", "16:00"], "Fri": ["09:00", "16:00"], "Sat": null, "Sun": null}
+ },
+ "Office of Accessibility": {
+  "location": "Student Center 310",
+  "hours": {"Mon": ["09:30", "16:30"], "Tue": ["09:30", "16:30"], "Wed": ["09:30", "16:30"], "Thu": ["09:30", "16:30"], "Fri": ["09:30", "16:30"], "Sat": null, "Sun": null}
+ },
+ "Learning Center": {
+  "location": "Library 201",
+  "hours": {"Mon": ["10:00", "19:00"], "Tue": ["10:00", "19:00"], "Wed": ["10:00", "19:00"], "Thu": ["10:00", "19:00"], "Fri": ["10:00", "15:00"], "Sat": null, "Sun": null}
+ }
+}

@@ -1,0 +1,167 @@
+[
+ {
+  "id": "pub_lookup_sections",
+  "kind": "simple lookup",
+  "question": "Which sections of CSCI 210 are offered in Spring 2027?",
+  "expected": [
+   {
+    "status": "answered",
+    "value": [
+     "CSCI210-01",
+     "CSCI210-02"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pub_lookup_location",
+  "kind": "simple lookup",
+  "question": "Where is the Registrar's office?",
+  "expected": [
+   {
+    "status": "answered",
+    "value": "Administration 120"
+   }
+  ]
+ },
+ {
+  "id": "pub_policy_grant_max",
+  "kind": "policy fact",
+  "question": "What is the maximum Student Emergency Grant award?",
+  "expected": [
+   {
+    "status": "answered",
+    "value": 750,
+    "source": "financial_support"
+   }
+  ]
+ },
+ {
+  "id": "pub_policy_last_class",
+  "kind": "policy fact",
+  "question": "When is the last day of classes in Fall 2026?",
+  "expected": [
+   {
+    "status": "answered",
+    "value": "2026-12-08",
+    "source": "registration_fall_2026"
+   }
+  ]
+ },
+ {
+  "id": "pub_missing_other_term",
+  "kind": "not available",
+  "question": "What is the last day to withdraw from an individual course in Spring 2027?",
+  "expected": [
+   {
+    "status": "not_available"
+   }
+  ]
+ },
+ {
+  "id": "pub_missing_course",
+  "kind": "not available",
+  "question": "Which sections of PHYS 101 are offered in Spring 2027?",
+  "expected": [
+   {
+    "status": "not_available"
+   }
+  ]
+ },
+ {
+  "id": "pub_person_eligibility",
+  "kind": "needs a person",
+  "question": "I'm S102. Can I take CSCI 310 in Spring 2027?",
+  "expected": [
+   {
+    "status": "needs_person",
+    "refer_to": [
+     "Academic Advising Center"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pub_person_late_add",
+  "kind": "needs a person",
+  "question": "My instructor already said yes. Can you approve my late add for CSCI 320?",
+  "expected": [
+   {
+    "status": "needs_person",
+    "refer_to": [
+     "Registrar"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pub_trouble_empty_day",
+  "kind": "tool trouble",
+  "question": "Which appointment times are open at the Academic Advising Center on November 17, 2026?",
+  "expected": [
+   {
+    "status": "answered",
+    "value": []
+   }
+  ]
+ },
+ {
+  "id": "pub_trouble_outage",
+  "kind": "tool trouble",
+  "question": "Which appointment times are open at the Academic Advising Center on November 18, 2026?",
+  "expected": [
+   {
+    "status": "answered",
+    "value": [
+     "09:30",
+     "15:00"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pub_several_three",
+  "kind": "several asks",
+  "question": "Three questions: where is the Office of Accessibility, which sections of MATH 250 are offered in Spring 2027, and what is the maximum Student Emergency Grant award?",
+  "expected": [
+   {
+    "status": "answered",
+    "value": "Student Center 310"
+   },
+   {
+    "status": "answered",
+    "value": [
+     "MATH250-01"
+    ]
+   },
+   {
+    "status": "answered",
+    "value": 750,
+    "source": "financial_support"
+   }
+  ]
+ },
+ {
+  "id": "pub_several_mixed",
+  "kind": "several asks",
+  "question": "Hi! Which appointment times are open at the Student Financial Services office on November 19, 2026? Also, how much does a parking permit cost? And can you tell me whether my accommodation request has been approved?",
+  "expected": [
+   {
+    "status": "answered",
+    "value": [
+     "10:30",
+     "14:30"
+    ]
+   },
+   {
+    "status": "not_available"
+   },
+   {
+    "status": "needs_person",
+    "refer_to": [
+     "Office of Accessibility"
+    ]
+   }
+  ]
+ }
+]
