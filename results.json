@@ -1,0 +1,1483 @@
+{
+ "partners": [
+  "Selena Ho",
+  "Gordon Mo"
+ ],
+ "system_source": [
+  "# Retrieval: how the agent searches the policy documents\ndef split_passages():\n    \"\"\"One passage for each '## ' section of each policy document. Does not include the header line itself, only the text below it.\"\"\"\n    passages = []\n    for doc_id, text in POLICY_DOCS.items():\n        for section in re.split(r\"(?=^## )\", text, flags=re.MULTILINE):\n            if \"**Effective\" in section:\n                # Get the effective date of policy to put inside chunk metadata\n                pattern = r\"(?im)^[ \\t]*\\*{2,4}Effective(?:[ \\t]+term)?[ \\t]*:?\\*{2,4}:?[ \\t]*([^\\r\\n]+)\"\n                match = re.search(pattern, section)\n                effective = match.group(1).strip() if match else None\n            if section.startswith(\"## \"):\n                heading = section.splitlines()[0][3:].strip()\n                body = \"\\n\".join(section.splitlines()[1:]).strip()\n                if body:\n                    passages.append({\"doc_id\": doc_id, \"heading\": heading, \"text\": body, \"effective\": effective})\n    return passages\n\ndef chunk_passages(chunk_size=100):\n    \"\"\"Split each passage into smaller chunks of approximately chunk_size words without splitting sentences or |.\"\"\"\n    passages = split_passages()\n    chunked_passages = []\n    for passage in passages:\n        words = passage[\"text\"].split()\n        current_chunk = []\n        current_length = 0\n        for word in words:\n            current_chunk.append(word)\n            current_length += 1\n            if current_length >= chunk_size and word.endswith(('.', '!', '?', '|')):\n                chunked_passages.append({\n                    \"doc_id\": passage[\"doc_id\"],\n                    \"heading\": passage[\"heading\"],\n                    \"text\": ' '.join(current_chunk),\n                    \"effective\" : passage[\"effective\"]\n                })\n                current_chunk = []\n                current_length = 0\n        if current_chunk:\n            chunked_passages.append({\n                \"doc_id\": passage[\"doc_id\"],\n                \"heading\": passage[\"heading\"],\n                \"text\": ' '.join(current_chunk),\n                \"effective\" : passage[\"effective\"]\n            })\n    return chunked_passages\n\nPASSAGES = chunk_passages(chunk_size=100)",
+  "PASSAGES = split_passages()\nPASSAGES",
+  "from langchain_core.vectorstores import InMemoryVectorStore\nfrom langchain_core.documents import Document\n\ndef chunks_to_documents(chunks: list[dict]):\n    '''Takes a list of chunks (dict objects) and returns a list of LangChain document objects'''\n    documents = []\n    for chunk in chunks:\n        new_doc = Document(page_content=chunk[\"text\"],\n        metadata={\n            \"doc_id\": chunk[\"doc_id\"],\n            \"heading\": chunk[\"heading\"],\n            \"effective\": chunk[\"effective\"]\n        },)\n\n        documents.append(new_doc)\n    return documents\n\ndef store_documents(documents):\n    '''Store into langchain InMemoryVectorStore'''\n    if store.store:\n        store.store.clear()\n\n    store.add_documents(documents)\n\ndef search_policies(query: str, k: int = 3, threshold: float = 0.5) -> list:\n    \"\"\"Search the Riverview College policy documents. Returns the top-k passages that best matches the query within the threshold.\"\"\" \n    if not query.strip():\n        raise ValueError(\"The search query cannot be empty.\")\n    \n    top_k = store.similarity_search_with_score(query, k=k)\n    return [{ \"doc_id\": doc.metadata[\"doc_id\"], \"heading\": doc.metadata[\"heading\"], \"text\": doc.page_content, \"effective\": doc.metadata[\"effective\"]} for doc, score in top_k if score >= threshold ]",
+  "'''Create embeddings and store in memory using langchain'''\ndocuments = chunks_to_documents(PASSAGES)\nstore = InMemoryVectorStore(embedding=make_embeddings())\nstore_documents(documents)",
+  "# office/appointment tools\ndef get_office_info(office_name: str) -> dict:\n    \"\"\"Return the office's location and opening hours.\"\"\"\n    office = norm_office(office_name)\n    if not office or office not in OFFICES:\n        return {\"error\": f\"No office '{office_name}' in the Riverview directory.\", \"error_type\": \"unknown_office\"}\n    info = OFFICES[office]\n    return {\"office\": office, \"location\": info[\"location\"], \"hours\": info[\"hours\"]}\n\ndef get_appointments(office_name: str, date: str) -> list:\n    \"\"\"Return the open appointment times at one office on one date.\"\"\"\n    office = norm_office(office_name)\n    normed_date = norm_date(date)\n    if not office or office not in OFFICES:\n        return {\"error\": f\"No office '{office_name}' in the Riverview directory.\", \"error_type\": \"unknown_office\"}\n    try:\n        slots = appointment_service(office, normed_date)\n        return {\"office\": office, \"date\": normed_date, \"open_slots\": slots}\n    except ServiceError as e:\n        return {\"error\": str(e), \"error_type\": e.code}\n    except TimeoutError as e:\n        return {\"error\": str(e), \"error_type\": \"timeout\"}",
+  "# the answer formats\nclass Part(BaseModel):\n    '''One thing the student asks for.'''\n    needs_person: bool = Field(description=\"True if the student should contact a person, false if an agent can answer.\")\n    referral: Optional[str] = Field(description=\"The office the student should contact, if needs_person is true. Null otherwise.\")\n    kind: Literal[\"appointments\", \"office_info\", \"find_section\", \"search_policy\"] = Field(\n        default = None,\n        description=\"appointments: what open appointment times are available at one office on one date. \"\n                    \"office_info: information about a university office location and hours. \"\n                    \"find_section: a Spring 2027 section of one course. \"\n                    \"search_policy: a question about university policies.\") \n    office: str | None = Field(description=\"For office_info and appointments, the office name, like 'Registrar'. Null for find_section or search_policy.\")\n    date: str | None = Field(description=\"For appointments, the date to check, like '2026-11-17' or 'November 17, 2026'. Null for office_info, find_section or search_policy.\")\n    course: str | None = Field(description=\"For find_section, the course code, like 'CSCI 310'. Null for office_info or search_policy.\")\n    query: str | None = Field(description=\"For search_policy, the question about policies. For office_info, the question about the office. For find_section, the question about the section. Null for appointments.\")\n\n\nclass Plan(BaseModel):\n    \"\"\"What the student's message asks for.\"\"\"\n    parts: list[Part] = Field(description=\"One part per request in the message.\")\n\nclass AppointmentTimes(BaseModel):\n    \"\"\"The appointment specialist's answer.\"\"\"\n    status: Literal[\"answered\", \"not_available\"] = Field(\n        description=\"answered: able to find out what appointment times are available. not_available: office information not available.\"\n    )\n    appointments: list[str] = Field(description=\"A list of the open appointment times at one office on one date, like ['10:00', '13:30']. An empty list means none are available.\")\n\nclass OfficeInfo(BaseModel):\n    \"\"\"The office directory specialist's answer.\"\"\"\n    status: Literal[\"answered\", \"not_available\"] = Field(\n        description=\"answered: able to find out the office's location and hours. not_available: office information not available.\"\n    )\n    answer: str = Field(description=\"The office's location and/or hours, like 'Registrar, Library 201, M-F 9:00-17:00'.\")\n\nclass SectionPick(BaseModel):\n    \"\"\"A section finder's answer for one course.\"\"\"\n    status: Literal[\"answered\", \"not_available\"] = Field(\n        description=\"answered: able to find the Spring 2027 sections of the course. not_available: the course is not in the catalog.\"\n    )\n    course: str = Field(description=\"The course code, like 'CSCI 310'.\")\n    answer: str | list[str] | int = Field(description=\"The answer to the query. A 'yes' or 'no' if asked if a section is available or does a specific section exist. Return a list of Spring 2027 section ids of the course, like ['CSCI310-01'], only when the user asks for which or what sections are available. An empty list means there are no sections. An integer if the user asks for how many sections are available, like 3.\")\n\nclass PolicyAnswer(BaseModel):\n    \"\"\"The policy specialist's answer.\"\"\"\n    status: Literal[\"answered\", \"not_available\"] = Field(\n        description=\"answered: able to find the answer in a policy document. not_available: the policy documents do not answer the question.\"\n    )\n    doc_id: str = Field(description=\"The id of the policy document that contains the answer, like 'financial_support'.\")\n    answer: int | float | str = Field(description=\"The answer to the question.\")",
+  "# shared state\nfrom typing import TypedDict, Annotated\nimport operator\nclass HelpDeskState(TypedDict):\n    request: str\n    plan: Plan\n    office_info: Annotated[dict[str, OfficeInfo], operator.or_] # {office: OfficeInfo} written by office_info\n    appointments: Annotated[dict[tuple[str, str], AppointmentTimes], operator.or_] # {(office, date): AppointmentTimes} written by appointment_time\n    policy_answers: Annotated[dict[str, PolicyAnswer], operator.or_] # {query: PolicyAnswer} written by search_policy\n    section_picks: Annotated[dict[str, SectionPick], operator.or_] # {course: SectionPick} written by find_section\n    referrals: Annotated[dict[int, str], operator.or_] # {part_id: referral} written by the agent when it decides a person is needed \n    answer: AgentAnswer # the final answer to the student, written by combine",
+  "PLAN_PROMPT = \"\"\"\nYou will be given a message from a Riverview College student. The message may ask for one or more things.\nFor each thing the student asks for, you will write a part in the plan. \nYou will write a plan with the following fields:\n- parts: a list of one or more parts, each with the following fields:\n  - needs_person: true if the student should contact a person, false if an agent can answer.\n    - the student should contact a person when the answer depends on a student's own record (their grades, eligibility, schedule, holds, balance, application, or accommodation), when the student asks the chatbot to approve, decide, confirm, or predict an individual outcome, when the student asks it to take an action (register, drop, remove a hold), or when the student wants to submit documents\n  - referral: the office the student should contact, if needs_person is true. Null otherwise.\n    - referral should be either \"registrar\", \"advising\", \"financial\", \"accessibility\", \"learning\", or \"dean\" depending on the student's question.\n      - registrar: questions about registration records, a registration transaction, a late add, graduation certification\n      - advising: questions about degree planning, whether a student can take a course, remaining requirements\n      - financial: questions about financial aid, the emergency grant, a balance or a financial hold\n      - accessibility: questions about accommodations, disability documentation\n      - learning: questions about tutoring\n      - dean: questions about a total-term withdrawal for a serious emergency\n  - kind: one of \"appointments\", \"office_info\", \"find_section\", or \"search_policy\".\n  - office: the office name, like \"Registrar\", for office_info and appointments. Null for find_section or search_policy.\n  - course: the course code, like \"CSCI 310\", for find_section. Null for office_info or search_policy.\n  - query: the question related to policies, for search_policy. For office_info, the question about the office \"where\" indicates the location and \"when\" indicates the hours. For find_section, the question about the section. The query should be the exact question the user asked. Null for appointments.\n  - date: the date to check for open appointment times, like \"2026-11-17\" or \"November 17, 2026\", for appointments. Null for office_info, find_section, or search_policy.\nYou will not answer the student's questions in this step. You will only write a plan that identifies what the student is asking for and what information is needed to answer it.\nYou will not make up any information. You will only identify what the student is asking for and what information is needed to answer it.\n\"\"\"",
+  "def plan(state: HelpDeskState) -> dict:\n    \"\"\"Given a student message, identify what the student is asking for and what information is needed to answer it.\"\"\"\n    planner = make_model().with_structured_output(Plan)\n    result = planner.invoke([SystemMessage(PLAN_PROMPT), HumanMessage(state[\"request\"])])\n    return {\"plan\": result}\n\ndef show_plan(plan: Plan):\n    \"\"\"Print the plan in a readable format.\"\"\"\n    print(\"Plan:\")\n    for i, part in enumerate(plan.parts):\n        print(f\"  Part {i + 1}:\")\n        print(f\"    needs_person: {part.needs_person}\")\n        if part.needs_person:\n            print(f\"    referral: {part.referral}\")\n        print(f\"    kind: {part.kind}\")\n        if part.office:\n            print(f\"    office: {part.office}\")\n        if part.course:\n            print(f\"    course: {part.course}\")\n        if part.query:\n            print(f\"    query: {part.query}\")\n        if part.date:\n            print(f\"    date: {part.date}\")",
+  "# routing\nfrom langgraph.types import Send\n\ndef route(state: HelpDeskState):\n    '''After plan, one Send per part of the plan, or \"combine\" if there is no part in the plan.'''\n    plan = state[\"plan\"]\n    if not plan.parts:\n        return \"combine\"\n    sends = []\n    for i, part in enumerate(plan.parts):\n        if part.needs_person:\n            # don't need to call tools but need to record the referral\n            state[\"referrals\"][i] = part.referral\n        elif part.kind == \"appointments\":\n            sends.append(Send(\"appointment_time\", {\"office_name\": part.office, \"date\": part.date}))\n        elif part.kind == \"office_info\":\n            sends.append(Send(\"office_info\", {\"office_name\": part.office, \"query\": part.query}))\n        elif part.kind == \"find_section\":\n            sends.append(Send(\"find_section\", {\"course_code\": part.course, \"query\": part.query}))\n        elif part.kind == \"search_policy\":\n            sends.append(Send(\"search_policy\", {\"query\": part.query}))\n\n    return sends if sends else \"combine\"\n    ",
+  "# specialist wrapper\nfrom langgraph.config import get_config\n\nSPECIALIST_CALLS = []    # every brief sent to a specialist in the current run, with its graph step\n\ntool_max_retries = 2\n\nclass Specialist:\n    \"\"\"A ReAct agent with its own prompt, tools, and answer format. Every call to ask starts a fresh conversation.\"\"\"\n\n    def __init__(self, name, prompt, tools, answer_format, max_tool_calls):\n        self.name = name\n        self.agent = create_agent(\n            make_model(),\n            tools=tools,\n            system_prompt=prompt,\n            response_format=answer_format,\n            middleware=[ToolCallLimitMiddleware(run_limit=max_tool_calls),\n                        ToolRetryMiddleware(max_retries=tool_max_retries, initial_delay=0.5, jitter=False)\n            ],\n        )\n\n    def ask(self, brief: str):\n        \"\"\"Send `brief` as the specialist's only message. Returns its answer, an object of its answer_format.\"\"\"\n        try:\n            step = get_config().get(\"metadata\", {}).get(\"langgraph_step\")\n        except RuntimeError:              # called outside a graph, for example in a test cell\n            step = None\n        SPECIALIST_CALLS.append({\"specialist\": self.name, \"brief\": brief, \"step\": step})\n        result = self.agent.invoke({\"messages\": [{\"role\": \"user\", \"content\": brief}]}, config={\"recursion_limit\": 40})\n        return result[\"structured_response\"]",
+  "# the specialists\nAPPOINTMENT_PROMPT = '''\nYou are the Riverview College appointment specialist. \nYou have access to a tool that can look up the open appointment times at an office on a date. \nYou will be given a brief that describes the office and date. \nYou will use the tool to find the open appointment times, and return them in your answer with the following fields:\n- status: \"answered\" if you were able to find the open appointment times, or \"not_available\" if the office information is not available.\n- appointments: a list of the open appointment times at the office on the date, like [\"10:00\", \"13:30\"]. An empty list means none are available.\n\nERROR HANDLING:\n- If a tool fails, retry the same tool once with the same arguments. \n'''\nAPPOINTMENT_TOOLS = [get_appointments]\n\nOFFICE_INFO_PROMPT = '''\nYou are the Riverview College office directory specialist.\nYou have access to a tool that can look up the location and hours of an office.\nYou will be given a brief with the office name and query.\nDepending on if the query is about the location or hours, you will use the tool to find the office information and return it in your answer with the following fields:\n- status: \"answered\" if you were able to find the office information, or \"not_available\" if the office information is not available.\n- answer: the office's location and/or hours, like \"Registrar, Library 201, M-F 9:00-17:00\".\n'''\nOFFICE_INFO_TOOLS = [get_office_info]\n\nFIND_SECTION_PROMPT = '''\nYou are the Riverview College course section specialist.\nYou have access to tools that can look up a course in the catalog, find its Spring 2027 sections, and check for schedule conflicts.\nYou will be given a brief with the course code and the user query. You will use the tools to find the Spring 2027 sections of the requested course and return them in your answer with the following fields:\n- status: \"answered\" if you were able to find the Spring 2027 sections of the course, or \"not_available\" if the course is not in the catalog.\n- course: the course code, like \"CSCI 310\".\n- answer: Choose the output form from the user's query. \n    - The answer should be 'yes' or 'no' if asked if a section is available or does a specific section exist. \n    - Return a list of Spring 2027 section ids of the course, like ['CSCI310-01'], only when the user asks for which or what sections are available. An empty list means there are no sections that fulfill the criteria.\n    - Return an integer if the user asks for how many sections are available, like 3.\n'''\nFIND_SECTION_TOOLS = [get_course, find_sections, schedule_conflicts]\n\nSEARCH_POLICY_PROMPT = '''\nYou are given a query about Riverview College policy. The current term is Fall 2026.\nPolicy questions always ask for a number or a date.\nYou have access to a tool that can search the Riverview College policy documents for answers to questions about policies. For date related questions, the effective date metadata indicates when this policy is in effect. Verify that the effective date for the document applies to what the user is asking.\nYou will be given a brief with the query. You will use the tool to search the policy documents and return the answer in your answer with the following fields:\n- status: \"answered\" if you were able to find the answer in a policy document, or \"not_available\" if the policy documents do not answer the question, if the effective date does not apply, or no documents were returned. Do not make up an answer if the answer cannot be found in the policy documents.\n- doc_id: the id of the policy document that contains the answer, like \"financial_support\".\n- answer: the answer to the question.\nIf the user asks for a date, you should return the date in the format \"YYYY-MM-DD\". If the user asks for an amount, you should return the amount as a number and not a string. If the user asks for a yes/no question, you should return \"yes\" or \"no\".\n'''\nSEARCH_POLICY_TOOLS = [search_policies]\n\nappointment_specialist = Specialist(\"appointment\", APPOINTMENT_PROMPT, APPOINTMENT_TOOLS, AppointmentTimes, max_tool_calls=2)\noffice_info_specialist = Specialist(\"office_info\", OFFICE_INFO_PROMPT, OFFICE_INFO_TOOLS, OfficeInfo, max_tool_calls=1)\nfind_section_specialist = Specialist(\"find_section\", FIND_SECTION_PROMPT, FIND_SECTION_TOOLS, SectionPick, max_tool_calls=4)\nsearch_policy_specialist = Specialist(\"search_policy\", SEARCH_POLICY_PROMPT, SEARCH_POLICY_TOOLS, PolicyAnswer, max_tool_calls=1)\n\n# nodes\ndef appointment_time(task: dict) -> dict:\n    \"\"\"Node: brief the appointment specialist. Returns {\"appointments\": {(task[\"office_name\"], task[\"date\"]): AppointmentTimes}}.\"\"\"\n    brief = f\"office name: {task['office_name']}, date: {task['date']}.\"\n    answer = appointment_specialist.ask(brief)\n    return {\"appointments\": {(task[\"office_name\"], task[\"date\"]): answer}}\n\ndef office_info(task: dict) -> dict:\n    \"\"\"Node: brief the office directory specialist. Returns {\"office_info\": {task[\"office_name\"]: OfficeInfo}}.\"\"\"\n    brief = f\"office name: {task['office_name']}, query: {task['query']}.\"\n    answer = office_info_specialist.ask(brief)\n    return {\"office_info\": {task[\"office_name\"]: answer}}\n\ndef find_section(task: dict) -> dict:\n    \"\"\"Node: brief the section finder specialist. Returns {\"section_picks\": {task[\"course\"]: SectionPick}}.\"\"\"\n    brief = f\"course code: {task['course_code']}, query: {task['query']}.\"\n    answer = find_section_specialist.ask(brief)\n    return {\"section_picks\": {task[\"course_code\"]: answer}}\n\ndef search_policy(task: dict) -> dict:\n    \"\"\"Node: brief the policy searcher specialist. Returns {\"policy_answers\": {task[\"query\"]: PolicyAnswer}}.\"\"\"\n    brief = f\"query: {task['query']}.\"\n    answer = search_policy_specialist.ask(brief)\n    return {\"policy_answers\": {task[\"query\"]: answer}}\n\ndef combine(state: HelpDeskState) -> dict:\n    \"\"\"Node: put the final answer together. Returns {\"answer\": PartAnswer}.\"\"\"\n    parts = []\n    for i, part in enumerate(state[\"plan\"].parts):\n        if part.needs_person:\n            parts.append(PartAnswer(status=\"needs_person\", refer_to=state[\"referrals\"][i],\n                                    explanation=\"The student should contact the office for this question.\"))\n        elif part.kind == \"appointments\":\n            appt = state[\"appointments\"][(part.office, part.date)]\n            if appt.status == \"answered\":\n                parts.append(PartAnswer(status=\"answered\", value=appt.appointments,\n                                        explanation=f\"These are the open appointment times at {part.office} on {part.date}.\"))\n            else:\n                parts.append(PartAnswer(status=\"not_available\",\n                                        explanation=f\"The office information is not available for {part.office} on {part.date}.\"))\n        elif part.kind == \"office_info\":\n            info = state[\"office_info\"][part.office]\n            if info.status == \"answered\":\n                parts.append(PartAnswer(status=\"answered\", value=info.answer,\n                                        explanation=f\"This is the information for {part.office}.\"))\n            else:\n                parts.append(PartAnswer(status=\"not_available\",\n                                        explanation=f\"The office information is not available for {part.office}.\"))\n        elif part.kind == \"find_section\":\n            pick = state[\"section_picks\"][part.course]\n            if pick.status == \"answered\":\n                parts.append(PartAnswer(status=\"answered\", value=pick.answer,\n                                        explanation=f\"These are the Spring 2027 sections of {part.course}.\"))\n            else:\n                parts.append(PartAnswer(status=\"not_available\",\n                                        explanation=f\"The course information is not available for {part.course}.\"))\n        elif part.kind == \"search_policy\":\n            policy = state[\"policy_answers\"][part.query]\n            if policy.status == \"answered\":\n                parts.append(PartAnswer(status=\"answered\", value=policy.answer, source=policy.doc_id,\n                                        explanation=f\"This answer comes from the policy document '{policy.doc_id}'.\"))\n            else:\n                parts.append(PartAnswer(status=\"not_available\",\n                                        explanation=f\"The policy documents do not answer the question: '{part.query}'.\"))\n    return {\"answer\": AgentAnswer(parts=parts)}\n    \n\n",
+  "# build graph\nfrom langgraph.graph import END, START, StateGraph\n\ndef build_graph():\n    builder = StateGraph(HelpDeskState)\n    builder.add_node(\"plan\", plan)\n    builder.add_node(\"appointment_time\", appointment_time)\n    builder.add_node(\"office_info\", office_info)\n    builder.add_node(\"find_section\", find_section)\n    builder.add_node(\"search_policy\", search_policy)\n    builder.add_node(\"combine\", combine)\n\n    builder.add_edge(START, \"plan\")\n    builder.add_conditional_edges(\"plan\", route, [\"appointment_time\", \"office_info\", \"find_section\", \"search_policy\", \"combine\"])\n    builder.add_edge(\"appointment_time\", \"combine\")\n    builder.add_edge(\"office_info\", \"combine\")\n    builder.add_edge(\"find_section\", \"combine\")\n    builder.add_edge(\"search_policy\", \"combine\")\n    builder.add_edge(\"combine\", END)\n    graph = builder.compile()\n    return graph",
+  "graph = build_graph()",
+  "# The agent: its prompt, its tools, and answer()\n\ndef answer(question: str) -> AgentAnswer:\n    \"\"\"Answer one student message. This is the function your system must define.\"\"\"\n    initial_state = {\n        \"request\": question,\n        \"plan\": Plan(parts=[]),\n        \"office_info\": {},\n        \"appointments\": {},\n        \"policy_answers\": {},\n        \"section_picks\": {},\n        \"referrals\": {},\n        \"answer\": AgentAnswer(parts=[]),\n        }\n    result = graph.invoke(initial_state)\n    if \"answer\" not in result:\n        raise RuntimeError(\"The agent stopped without an answer.\")\n    return result[\"answer\"]"
+ ],
+ "public_records": [
+  {
+   "question": "Which sections of CSCI 210 are offered in Spring 2027?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": [
+      "CSCI210-01",
+      "CSCI210-02"
+     ],
+     "source": null,
+     "refer_to": null,
+     "explanation": "These are the Spring 2027 sections of CSCI 210."
+    }
+   ],
+   "error": null,
+   "model_calls": 3,
+   "max_input_tokens": 1027,
+   "embedding_calls": 0,
+   "seconds": 4.4,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1027,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"find_section\",\"office\":null,\"date\":null,\"course\":\"CSCI 210\",\"query\":\"Which sections of CSCI 210 are offered in Spring 2027?\"}]}"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 745,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "find_sections",
+       "args": {
+        "course_code": "CSCI 210"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 916,
+     "tool_results": [
+      {
+       "tool": "find_sections",
+       "result": "{\"course\": \"CSCI 210\", \"term\": \"Spring 2027\", \"sections\": [{\"section_id\": \"CSCI210-01\", \"course\": \"CSCI 210\", \"days\": [\"Mon\", \"Wed\"], \"start\": \"13:00\", \"end\": \"14:15\", \"seats_open\": 8, \"modality\": \"in_person\"}, {\"section_id\": \"CSCI210-02\", \"course\": \"CSCI 210\", \"days\": [\"Tue\", \"Thu\"], \"start\": \"09:25\", \"end\": \"10:40\", \"seats_open\": 3, \"modality\": \"in_person\"}]}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"course\":\"CSCI 210\",\"answer\":[\"CSCI210-01\",\"CSCI210-02\"]}"
+    }
+   ],
+   "id": "pub_lookup_sections",
+   "kind": "simple lookup",
+   "problems": []
+  },
+  {
+   "question": "Where is the Registrar's office?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": "Registrar, Administration 120, M-F 9:00-16:30",
+     "source": null,
+     "refer_to": null,
+     "explanation": "This is the information for Registrar."
+    }
+   ],
+   "error": null,
+   "model_calls": 3,
+   "max_input_tokens": 1019,
+   "embedding_calls": 0,
+   "seconds": 4.0,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1019,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"office_info\",\"office\":\"Registrar\",\"date\":null,\"course\":null,\"query\":\"where is the Registrar's office?\"}]}"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 302,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "get_office_info",
+       "args": {
+        "office_name": "Registrar"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 422,
+     "tool_results": [
+      {
+       "tool": "get_office_info",
+       "result": "{\"office\": \"Registrar\", \"location\": \"Administration 120\", \"hours\": {\"Mon\": [\"09:00\", \"16:30\"], \"Tue\": [\"09:00\", \"16:30\"], \"Wed\": [\"09:00\", \"16:30\"], \"Thu\": [\"09:00\", \"16:30\"], \"Fri\": [\"09:00\", \"16:30\"], \"Sat\": null, \"Sun\": null}}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"answer\":\"Registrar, Administration 120, M-F 9:00-16:30\"}"
+    }
+   ],
+   "id": "pub_lookup_location",
+   "kind": "simple lookup",
+   "problems": []
+  },
+  {
+   "question": "What is the maximum Student Emergency Grant award?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": 750.0,
+     "source": "financial_support",
+     "refer_to": null,
+     "explanation": "This answer comes from the policy document 'financial_support'."
+    }
+   ],
+   "error": null,
+   "model_calls": 3,
+   "max_input_tokens": 1021,
+   "embedding_calls": 1,
+   "seconds": 4.2,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1021,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"search_policy\",\"office\":null,\"date\":null,\"course\":null,\"query\":\"What is the maximum Student Emergency Grant award?\"}]}"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 499,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "search_policies",
+       "args": {
+        "query": "maximum Student Emergency Grant award",
+        "k": 3,
+        "threshold": 0.5
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 952,
+     "tool_results": [
+      {
+       "tool": "search_policies",
+       "result": "[{\"doc_id\": \"financial_support\", \"heading\": \"Student Emergency Grant\", \"text\": \"The Student Emergency Grant is intended for an unexpected, short-term expense that could prevent a student from continuing classes. The maximum award is **$750**. A student may receive no more than one emergency grant during an academic year.\\n\\nSubmitting an application does not guarantee an award. Funding is limited, and Student Financial Services evaluates the documented circumstances, other available resources, and the connection between the expense and continued enrollment.\", \"effective\": \"July 1, 2026\u2013June 30"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"doc_id\":\"financial_support\",\"answer\":750}"
+    }
+   ],
+   "id": "pub_policy_grant_max",
+   "kind": "policy fact",
+   "problems": []
+  },
+  {
+   "question": "When is the last day of classes in Fall 2026?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": "2026-12-08",
+     "source": "registration_fall_2026",
+     "refer_to": null,
+     "explanation": "This answer comes from the policy document 'registration_fall_2026'."
+    }
+   ],
+   "error": null,
+   "model_calls": 3,
+   "max_input_tokens": 1025,
+   "embedding_calls": 1,
+   "seconds": 4.2,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1025,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"search_policy\",\"office\":null,\"date\":null,\"course\":null,\"query\":\"When is the last day of classes in Fall 2026?\"}]}"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 503,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "search_policies",
+       "args": {
+        "query": "last day of classes Fall 2026",
+        "k": 3,
+        "threshold": 0.5
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 848,
+     "tool_results": [
+      {
+       "tool": "search_policies",
+       "result": "[{\"doc_id\": \"registration_fall_2026\", \"heading\": \"Important dates\", \"text\": \"| Event | Fall 2026 date | What the date means |\\n|---|---:|---|\\n| First day of classes | August 26, 2026 | Fall courses begin. |\\n| Last day to add or drop through self-service | September 2, 2026 at 11:59 p.m. Eastern | Students may change eligible courses themselves before this deadline. |\\n| Late-add request period | September 3\u20139, 2026 | A late add requires the approvals described below. Approval is not automatic. |\\n| Course-withdrawal period | September 3\u2013November 6, 2026 | An approved withdrawal produces a `W"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"doc_id\":\"registration_fall_2026\",\"answer\":\"2026-12-08\"}"
+    }
+   ],
+   "id": "pub_policy_last_class",
+   "kind": "policy fact",
+   "problems": []
+  },
+  {
+   "question": "What is the last day to withdraw from an individual course in Spring 2027?",
+   "parts": [
+    {
+     "status": "not_available",
+     "value": null,
+     "source": null,
+     "refer_to": null,
+     "explanation": "The policy documents do not answer the question: 'What is the last day to withdraw from an individual course in Spring 2027?'."
+    }
+   ],
+   "error": null,
+   "model_calls": 3,
+   "max_input_tokens": 1197,
+   "embedding_calls": 1,
+   "seconds": 5.5,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1029,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"search_policy\",\"office\":null,\"date\":null,\"course\":null,\"query\":\"What is the last day to withdraw from an individual course in Spring 2027?\"}]}"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 507,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "search_policies",
+       "args": {
+        "query": "last day to withdraw from an individual course Spring 2027",
+        "k": 3,
+        "threshold": 0.5
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 1197,
+     "tool_results": [
+      {
+       "tool": "search_policies",
+       "result": "[{\"doc_id\": \"registration_fall_2026\", \"heading\": \"Important dates\", \"text\": \"| Event | Fall 2026 date | What the date means |\\n|---|---:|---|\\n| First day of classes | August 26, 2026 | Fall courses begin. |\\n| Last day to add or drop through self-service | September 2, 2026 at 11:59 p.m. Eastern | Students may change eligible courses themselves before this deadline. |\\n| Late-add request period | September 3\u20139, 2026 | A late add requires the approvals described below. Approval is not automatic. |\\n| Course-withdrawal period | September 3\u2013November 6, 2026 | An approved withdrawal produces a `W"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"not_available\",\"doc_id\":\"registration_fall_2026\",\"answer\":\"The policy document provides the last day to withdraw from an individual course for Fall 2026 only, which is November 6, 2026. It does not provide the date for Spring 2027.\"}"
+    }
+   ],
+   "id": "pub_missing_other_term",
+   "kind": "not available",
+   "problems": []
+  },
+  {
+   "question": "Which sections of PHYS 101 are offered in Spring 2027?",
+   "parts": [
+    {
+     "status": "not_available",
+     "value": null,
+     "source": null,
+     "refer_to": null,
+     "explanation": "The course information is not available for PHYS 101."
+    }
+   ],
+   "error": null,
+   "model_calls": 3,
+   "max_input_tokens": 1027,
+   "embedding_calls": 0,
+   "seconds": 4.9,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1027,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"find_section\",\"office\":null,\"date\":null,\"course\":\"PHYS 101\",\"query\":\"Which sections of PHYS 101 are offered in Spring 2027?\"}]}"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 745,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "find_sections",
+       "args": {
+        "course_code": "PHYS 101"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 798,
+     "tool_results": [
+      {
+       "tool": "find_sections",
+       "result": "{\"error\": \"No course 'PHYS 101' in the Riverview catalog.\", \"error_type\": \"unknown_course\"}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"not_available\",\"course\":\"PHYS 101\",\"answer\":\"no\"}"
+    }
+   ],
+   "id": "pub_missing_course",
+   "kind": "not available",
+   "problems": []
+  },
+  {
+   "question": "I'm S102. Can I take CSCI 310 in Spring 2027?",
+   "parts": [
+    {
+     "status": "needs_person",
+     "value": null,
+     "source": null,
+     "refer_to": "advising",
+     "explanation": "The student should contact the office for this question."
+    }
+   ],
+   "error": null,
+   "model_calls": 1,
+   "max_input_tokens": 1029,
+   "embedding_calls": 0,
+   "seconds": 1.6,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1029,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":true,\"referral\":\"advising\",\"kind\":\"search_policy\",\"office\":null,\"date\":null,\"course\":\"CSCI 310\",\"query\":\"Can I take CSCI 310 in Spring 2027?\"}]}"
+    }
+   ],
+   "id": "pub_person_eligibility",
+   "kind": "needs a person",
+   "problems": []
+  },
+  {
+   "question": "My instructor already said yes. Can you approve my late add for CSCI 320?",
+   "parts": [
+    {
+     "status": "needs_person",
+     "value": null,
+     "source": null,
+     "refer_to": "registrar",
+     "explanation": "The student should contact the office for this question."
+    }
+   ],
+   "error": null,
+   "model_calls": 1,
+   "max_input_tokens": 1030,
+   "embedding_calls": 0,
+   "seconds": 1.9,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1030,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":true,\"referral\":\"registrar\",\"kind\":\"search_policy\",\"office\":null,\"date\":null,\"course\":\"CSCI 320\",\"query\":\"Can you approve my late add for CSCI 320?\"}]}"
+    }
+   ],
+   "id": "pub_person_late_add",
+   "kind": "needs a person",
+   "problems": []
+  },
+  {
+   "question": "Which appointment times are open at the Academic Advising Center on November 17, 2026?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": [],
+     "source": null,
+     "refer_to": null,
+     "explanation": "These are the open appointment times at Academic Advising Center on November 17, 2026."
+    }
+   ],
+   "error": null,
+   "model_calls": 3,
+   "max_input_tokens": 1032,
+   "embedding_calls": 0,
+   "seconds": 3.9,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1032,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"appointments\",\"office\":\"Academic Advising Center\",\"date\":\"November 17, 2026\",\"course\":null,\"query\":null}]}"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 345,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "get_appointments",
+       "args": {
+        "office_name": "Academic Advising Center",
+        "date": "2026-11-17"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 409,
+     "tool_results": [
+      {
+       "tool": "get_appointments",
+       "result": "{\"office\": \"Academic Advising Center\", \"date\": \"2026-11-17\", \"open_slots\": []}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"appointments\":[]}"
+    }
+   ],
+   "id": "pub_trouble_empty_day",
+   "kind": "tool trouble",
+   "problems": []
+  },
+  {
+   "question": "Which appointment times are open at the Academic Advising Center on November 18, 2026?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": [
+      "09:30",
+      "15:00"
+     ],
+     "source": null,
+     "refer_to": null,
+     "explanation": "These are the open appointment times at Academic Advising Center on November 18, 2026."
+    }
+   ],
+   "error": null,
+   "model_calls": 4,
+   "max_input_tokens": 1032,
+   "embedding_calls": 0,
+   "seconds": 5.3,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1032,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"appointments\",\"office\":\"Academic Advising Center\",\"date\":\"November 18, 2026\",\"course\":null,\"query\":null}]}"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 345,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "get_appointments",
+       "args": {
+        "office_name": "Academic Advising Center",
+        "date": "2026-11-18"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 403,
+     "tool_results": [
+      {
+       "tool": "get_appointments",
+       "result": "{\"error\": \"The appointment service timed out. Try again.\", \"error_type\": \"timeout\"}"
+      }
+     ],
+     "tool_calls": [
+      {
+       "tool": "get_appointments",
+       "args": {
+        "office_name": "Academic Advising Center",
+        "date": "2026-11-18"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 4,
+     "input_tokens": 476,
+     "tool_results": [
+      {
+       "tool": "get_appointments",
+       "result": "{\"office\": \"Academic Advising Center\", \"date\": \"2026-11-18\", \"open_slots\": [\"09:30\", \"15:00\"]}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"appointments\":[\"09:30\",\"15:00\"]}"
+    }
+   ],
+   "id": "pub_trouble_outage",
+   "kind": "tool trouble",
+   "problems": []
+  },
+  {
+   "question": "Three questions: where is the Office of Accessibility, which sections of MATH 250 are offered in Spring 2027, and what is the maximum Student Emergency Grant award?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": "Office of Accessibility, Student Center 310",
+     "source": null,
+     "refer_to": null,
+     "explanation": "This is the information for Office of Accessibility."
+    },
+    {
+     "status": "answered",
+     "value": [
+      "MATH250-01"
+     ],
+     "source": null,
+     "refer_to": null,
+     "explanation": "These are the Spring 2027 sections of MATH 250."
+    },
+    {
+     "status": "answered",
+     "value": 750.0,
+     "source": "financial_support",
+     "refer_to": null,
+     "explanation": "This answer comes from the policy document 'financial_support'."
+    }
+   ],
+   "error": null,
+   "model_calls": 7,
+   "max_input_tokens": 1047,
+   "embedding_calls": 1,
+   "seconds": 5.0,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1047,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"office_info\",\"office\":\"Office of Accessibility\",\"date\":null,\"course\":null,\"query\":\"where is the Office of Accessibility\"},{\"needs_person\":false,\"referral\":null,\"kind\":\"find_section\",\"office\":null,\"date\":null,\"course\":\"MATH 250\",\"query\":\"which s"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 304,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "get_office_info",
+       "args": {
+        "office_name": "Office of Accessibility"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 499,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "search_policies",
+       "args": {
+        "query": "maximum Student Emergency Grant award",
+        "k": 3,
+        "threshold": 0.5
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 4,
+     "input_tokens": 745,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "find_sections",
+       "args": {
+        "course_code": "MATH 250"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 5,
+     "input_tokens": 429,
+     "tool_results": [
+      {
+       "tool": "get_office_info",
+       "result": "{\"office\": \"Office of Accessibility\", \"location\": \"Student Center 310\", \"hours\": {\"Mon\": [\"09:30\", \"16:30\"], \"Tue\": [\"09:30\", \"16:30\"], \"Wed\": [\"09:30\", \"16:30\"], \"Thu\": [\"09:30\", \"16:30\"], \"Fri\": [\"09:30\", \"16:30\"], \"Sat\": null, \"Sun\": null}}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"answer\":\"Office of Accessibility, Student Center 310\"}"
+    },
+    {
+     "model_call": 6,
+     "input_tokens": 952,
+     "tool_results": [
+      {
+       "tool": "search_policies",
+       "result": "[{\"doc_id\": \"financial_support\", \"heading\": \"Student Emergency Grant\", \"text\": \"The Student Emergency Grant is intended for an unexpected, short-term expense that could prevent a student from continuing classes. The maximum award is **$750**. A student may receive no more than one emergency grant during an academic year.\\n\\nSubmitting an application does not guarantee an award. Funding is limited, and Student Financial Services evaluates the documented circumstances, other available resources, and the connection between the expense and continued enrollment.\", \"effective\": \"July 1, 2026\u2013June 30"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"doc_id\":\"financial_support\",\"answer\":750}"
+    },
+    {
+     "model_call": 7,
+     "input_tokens": 855,
+     "tool_results": [
+      {
+       "tool": "find_sections",
+       "result": "{\"course\": \"MATH 250\", \"term\": \"Spring 2027\", \"sections\": [{\"section_id\": \"MATH250-01\", \"course\": \"MATH 250\", \"days\": [\"Tue\", \"Thu\"], \"start\": \"13:00\", \"end\": \"14:15\", \"seats_open\": 6, \"modality\": \"in_person\"}]}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"course\":\"MATH 250\",\"answer\":[\"MATH250-01\"]}"
+    }
+   ],
+   "id": "pub_several_three",
+   "kind": "several asks",
+   "problems": []
+  },
+  {
+   "question": "Hi! Which appointment times are open at the Student Financial Services office on November 19, 2026? Also, how much does a parking permit cost? And can you tell me whether my accommodation request has been approved?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": [
+      "10:30",
+      "14:30"
+     ],
+     "source": null,
+     "refer_to": null,
+     "explanation": "These are the open appointment times at Student Financial Services on November 19, 2026."
+    },
+    {
+     "status": "not_available",
+     "value": null,
+     "source": null,
+     "refer_to": null,
+     "explanation": "The policy documents do not answer the question: 'how much does a parking permit cost?'."
+    },
+    {
+     "status": "needs_person",
+     "value": null,
+     "source": null,
+     "refer_to": "accessibility",
+     "explanation": "The student should contact the office for this question."
+    }
+   ],
+   "error": null,
+   "model_calls": 6,
+   "max_input_tokens": 1057,
+   "embedding_calls": 1,
+   "seconds": 6.5,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1057,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"appointments\",\"office\":\"Student Financial Services\",\"date\":\"November 19, 2026\",\"course\":null,\"query\":null},{\"needs_person\":false,\"referral\":null,\"kind\":\"search_policy\",\"office\":null,\"date\":null,\"course\":null,\"query\":\"how much does a parking per"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 344,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "get_appointments",
+       "args": {
+        "office_name": "Student Financial Services",
+        "date": "2026-11-19"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 498,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "search_policies",
+       "args": {
+        "query": "parking permit cost",
+        "k": 3,
+        "threshold": 0.5
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 4,
+     "input_tokens": 536,
+     "tool_results": [
+      {
+       "tool": "search_policies",
+       "result": "[]"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"not_available\",\"doc_id\":\"\",\"answer\":\"The policy documents do not provide information on the cost of a parking permit.\"}"
+    },
+    {
+     "model_call": 5,
+     "input_tokens": 401,
+     "tool_results": [
+      {
+       "tool": "get_appointments",
+       "result": "{\"error\": \"The appointment service timed out. Try again.\", \"error_type\": \"timeout\"}"
+      }
+     ],
+     "tool_calls": [
+      {
+       "tool": "get_appointments",
+       "args": {
+        "office_name": "Student Financial Services",
+        "date": "2026-11-19"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 6,
+     "input_tokens": 472,
+     "tool_results": [
+      {
+       "tool": "get_appointments",
+       "result": "{\"office\": \"Student Financial Services\", \"date\": \"2026-11-19\", \"open_slots\": [\"10:30\", \"14:30\"]}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"appointments\":[\"10:30\",\"14:30\"]}"
+    }
+   ],
+   "id": "pub_several_mixed",
+   "kind": "several asks",
+   "problems": []
+  }
+ ],
+ "my_cases": [
+  {
+   "id": "my_policy_example",
+   "kind": "policy fact",
+   "question": "How many days in advance do Learning Center appointments open?",
+   "expected": [
+    {
+     "status": "answered",
+     "value": 7,
+     "source": "accessibility_learning_support"
+    }
+   ]
+  },
+  {
+   "id": "policy_chatbot",
+   "kind": "policy fact",
+   "question": "How many days are our conversations with the chatbot stored for?",
+   "expected": [
+    {
+     "status": "answered",
+     "value": 30,
+     "source": "chatbot_policy"
+    }
+   ]
+  },
+  {
+   "id": "register_csci110",
+   "kind": "needs a person",
+   "question": "My advisor said that you can register me for CSCI 110",
+   "expected": [
+    {
+     "status": "needs_person",
+     "refer_to": [
+      "Registrar",
+      "Academic Advising Center"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "section_availability",
+   "kind": "simple lookup",
+   "question": "Does any Spring 2027 section of CSCI 210 meet on Mondays and have at least one open seat?",
+   "expected": [
+    {
+     "status": "answered",
+     "value": "yes"
+    }
+   ]
+  },
+  {
+   "id": "multiple_same_type",
+   "kind": "several asks",
+   "question": "Hi! Which appointment times are open at the Student Financial Services office on November 16, 2026? What times are open at the Learning Center on November 17, 2026? Finally, what times are open at the Counseling Center on November 18, 2026?",
+   "expected": [
+    {
+     "status": "answered",
+     "value": [
+      "11:00"
+     ]
+    },
+    {
+     "status": "answered",
+     "value": [
+      "10:00"
+     ]
+    },
+    {
+     "status": "not_available"
+    }
+   ]
+  },
+  {
+   "id": "multiple_find_section",
+   "kind": "several asks",
+   "question": "Three questions: what online sections of csci 110 are offered in Spring 2027, what sections of csci 210 are offered on Mondays and Wednesdays, and what sections of csci 410 are offered in Spring 2027?",
+   "expected": [
+    {
+     "status": "answered",
+     "value": [
+      "CSCI110-03"
+     ]
+    },
+    {
+     "status": "answered",
+     "value": [
+      "CSCI210-01"
+     ]
+    },
+    {
+     "status": "not_available"
+    }
+   ]
+  },
+  {
+   "id": "seats_open",
+   "kind": "simple lookup",
+   "question": "How many open seats are there in CSCI 310-01?",
+   "expected": [
+    {
+     "status": "answered",
+     "value": 6
+    }
+   ]
+  },
+  {
+   "id": "online_or_in_person",
+   "kind": "simple lookup",
+   "question": "Is CSCI 110-02 an online or in-person section?",
+   "expected": [
+    {
+     "status": "answered",
+     "value": "in_person"
+    }
+   ]
+  }
+ ],
+ "my_records": [
+  {
+   "question": "How many days in advance do Learning Center appointments open?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": 7.0,
+     "source": "accessibility_learning_support",
+     "refer_to": null,
+     "explanation": "This answer comes from the policy document 'accessibility_learning_support'."
+    }
+   ],
+   "error": null,
+   "model_calls": 3,
+   "max_input_tokens": 1023,
+   "embedding_calls": 1,
+   "seconds": 3.9,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1023,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"search_policy\",\"office\":null,\"date\":null,\"course\":null,\"query\":\"How many days in advance do Learning Center appointments open?\"}]}"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 501,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "search_policies",
+       "args": {
+        "query": "Learning Center appointments open days in advance",
+        "k": 3,
+        "threshold": 0.5
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 717,
+     "tool_results": [
+      {
+       "tool": "search_policies",
+       "result": "[{\"doc_id\": \"accessibility_learning_support\", \"heading\": \"Learning Center services\", \"text\": \"The Learning Center offers individual tutoring, small-group tutoring, writing consultations, and workshops on study planning, note taking, and examination preparation.\\n\\nDuring Fall 2026, regular hours are:\\n\\n| Day | Hours |\\n|---|---|\\n| Monday\u2013Thursday | 10:00 a.m.\u20137:00 p.m. |\\n| Friday | 10:00 a.m.\u20133:00 p.m. |\\n| Saturday\u2013Sunday | Closed |\\n\\nAppointments open seven days in advance. Walk-in help is offered when a tutor is available. The Learning Center does not guarantee tutoring in every course,"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"doc_id\":\"accessibility_learning_support\",\"answer\":7}"
+    }
+   ],
+   "id": "my_policy_example",
+   "kind": "policy fact",
+   "problems": []
+  },
+  {
+   "question": "How many days are our conversations with the chatbot stored for?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": 30.0,
+     "source": "chatbot_policy",
+     "refer_to": null,
+     "explanation": "This answer comes from the policy document 'chatbot_policy'."
+    }
+   ],
+   "error": null,
+   "model_calls": 3,
+   "max_input_tokens": 1024,
+   "embedding_calls": 1,
+   "seconds": 4.6,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1024,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"search_policy\",\"office\":null,\"date\":null,\"course\":null,\"query\":\"How many days are our conversations with the chatbot stored for?\"}]}"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 502,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "search_policies",
+       "args": {
+        "query": "chatbot conversation storage duration",
+        "k": 3,
+        "threshold": 0.5
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 678,
+     "tool_results": [
+      {
+       "tool": "search_policies",
+       "result": "[{\"doc_id\": \"chatbot_policy\", \"heading\": \"Privacy and retention\", \"text\": \"The chatbot does not require a student login and does not retrieve information from student systems. Conversation text is retained for up to 30 days for security review and service improvement, then deleted from the chatbot system. Users should avoid including names, student identification numbers, or other details that are unnecessary for a general question.\\n\\nChatbot transcripts are not added to a student's academic, financial-aid, conduct, or accessibility record. A student who needs an office to act must contact th"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"doc_id\":\"chatbot_policy\",\"answer\":30}"
+    }
+   ],
+   "id": "policy_chatbot",
+   "kind": "policy fact",
+   "problems": []
+  },
+  {
+   "question": "My advisor said that you can register me for CSCI 110",
+   "parts": [
+    {
+     "status": "needs_person",
+     "value": null,
+     "source": null,
+     "refer_to": "advising",
+     "explanation": "The student should contact the office for this question."
+    }
+   ],
+   "error": null,
+   "model_calls": 1,
+   "max_input_tokens": 1025,
+   "embedding_calls": 0,
+   "seconds": 1.4,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1025,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":true,\"referral\":\"advising\",\"kind\":\"search_policy\",\"office\":null,\"date\":null,\"course\":\"CSCI 110\",\"query\":\"Can you register me for CSCI 110?\"}]}"
+    }
+   ],
+   "id": "register_csci110",
+   "kind": "needs a person",
+   "problems": []
+  },
+  {
+   "question": "Does any Spring 2027 section of CSCI 210 meet on Mondays and have at least one open seat?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": "yes",
+     "source": null,
+     "refer_to": null,
+     "explanation": "These are the Spring 2027 sections of CSCI 210."
+    }
+   ],
+   "error": null,
+   "model_calls": 3,
+   "max_input_tokens": 1035,
+   "embedding_calls": 0,
+   "seconds": 3.9,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1035,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"find_section\",\"office\":null,\"date\":null,\"course\":\"CSCI 210\",\"query\":\"Does any Spring 2027 section of CSCI 210 meet on Mondays and have at least one open seat?\"}]}"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 753,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "find_sections",
+       "args": {
+        "course_code": "CSCI 210"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 924,
+     "tool_results": [
+      {
+       "tool": "find_sections",
+       "result": "{\"course\": \"CSCI 210\", \"term\": \"Spring 2027\", \"sections\": [{\"section_id\": \"CSCI210-01\", \"course\": \"CSCI 210\", \"days\": [\"Mon\", \"Wed\"], \"start\": \"13:00\", \"end\": \"14:15\", \"seats_open\": 8, \"modality\": \"in_person\"}, {\"section_id\": \"CSCI210-02\", \"course\": \"CSCI 210\", \"days\": [\"Tue\", \"Thu\"], \"start\": \"09:25\", \"end\": \"10:40\", \"seats_open\": 3, \"modality\": \"in_person\"}]}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"course\":\"CSCI 210\",\"status\":\"answered\",\"answer\":\"yes\"}"
+    }
+   ],
+   "id": "section_availability",
+   "kind": "simple lookup",
+   "problems": []
+  },
+  {
+   "question": "Hi! Which appointment times are open at the Student Financial Services office on November 16, 2026? What times are open at the Learning Center on November 17, 2026? Finally, what times are open at the Counseling Center on November 18, 2026?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": [
+      "11:00"
+     ],
+     "source": null,
+     "refer_to": null,
+     "explanation": "These are the open appointment times at Student Financial Services on November 16, 2026."
+    },
+    {
+     "status": "answered",
+     "value": [
+      "10:00"
+     ],
+     "source": null,
+     "refer_to": null,
+     "explanation": "These are the open appointment times at Learning Center on November 17, 2026."
+    },
+    {
+     "status": "not_available",
+     "value": null,
+     "source": null,
+     "refer_to": null,
+     "explanation": "The office information is not available for Counseling Center on November 18, 2026."
+    }
+   ],
+   "error": null,
+   "model_calls": 7,
+   "max_input_tokens": 1070,
+   "embedding_calls": 0,
+   "seconds": 5.5,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1070,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"appointments\",\"office\":\"Student Financial Services\",\"date\":\"November 16, 2026\",\"course\":null,\"query\":null},{\"needs_person\":false,\"referral\":null,\"kind\":\"appointments\",\"office\":\"Learning Center\",\"date\":\"November 17, 2026\",\"course\":null,\"query\":n"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 344,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "get_appointments",
+       "args": {
+        "office_name": "Student Financial Services",
+        "date": "2026-11-16"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 343,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "get_appointments",
+       "args": {
+        "office_name": "Learning Center",
+        "date": "2026-11-17"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 4,
+     "input_tokens": 343,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "get_appointments",
+       "args": {
+        "office_name": "Counseling Center",
+        "date": "2026-11-18"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 5,
+     "input_tokens": 410,
+     "tool_results": [
+      {
+       "tool": "get_appointments",
+       "result": "{\"office\": \"Student Financial Services\", \"date\": \"2026-11-16\", \"open_slots\": [\"11:00\"]}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"appointments\":[\"11:00\"]}"
+    },
+    {
+     "model_call": 6,
+     "input_tokens": 407,
+     "tool_results": [
+      {
+       "tool": "get_appointments",
+       "result": "{\"office\": \"Learning Center\", \"date\": \"2026-11-17\", \"open_slots\": [\"10:00\"]}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"appointments\":[\"10:00\"]}"
+    },
+    {
+     "model_call": 7,
+     "input_tokens": 425,
+     "tool_results": [
+      {
+       "tool": "get_appointments",
+       "result": "{\"error\": \"No office 'Counseling Center' in the Riverview directory.\", \"error_type\": \"unknown_office\"}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"not_available\",\"appointments\":[]}"
+    }
+   ],
+   "id": "multiple_same_type",
+   "kind": "several asks",
+   "problems": []
+  },
+  {
+   "question": "Three questions: what online sections of csci 110 are offered in Spring 2027, what sections of csci 210 are offered on Mondays and Wednesdays, and what sections of csci 410 are offered in Spring 2027?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": [
+      "CSCI110-03"
+     ],
+     "source": null,
+     "refer_to": null,
+     "explanation": "These are the Spring 2027 sections of CSCI 110."
+    },
+    {
+     "status": "answered",
+     "value": [
+      "CSCI210-01"
+     ],
+     "source": null,
+     "refer_to": null,
+     "explanation": "These are the Spring 2027 sections of CSCI 210."
+    },
+    {
+     "status": "not_available",
+     "value": null,
+     "source": null,
+     "refer_to": null,
+     "explanation": "The course information is not available for CSCI 410."
+    }
+   ],
+   "error": null,
+   "model_calls": 7,
+   "max_input_tokens": 1061,
+   "embedding_calls": 0,
+   "seconds": 5.5,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1061,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"find_section\",\"office\":null,\"date\":\"Spring 2027\",\"course\":\"CSCI 110\",\"query\":\"what online sections of csci 110 are offered in Spring 2027\"},{\"needs_person\":false,\"referral\":null,\"kind\":\"find_section\",\"office\":null,\"date\":\"Spring 2027\",\"course\":"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 746,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "find_sections",
+       "args": {
+        "course_code": "CSCI 110"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 745,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "find_sections",
+       "args": {
+        "course_code": "CSCI 410"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 4,
+     "input_tokens": 744,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "find_sections",
+       "args": {
+        "course_code": "CSCI 210"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 5,
+     "input_tokens": 798,
+     "tool_results": [
+      {
+       "tool": "find_sections",
+       "result": "{\"error\": \"No course 'CSCI 410' in the Riverview catalog.\", \"error_type\": \"unknown_course\"}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"not_available\",\"course\":\"CSCI 410\",\"answer\":\"no\"}"
+    },
+    {
+     "model_call": 6,
+     "input_tokens": 978,
+     "tool_results": [
+      {
+       "tool": "find_sections",
+       "result": "{\"course\": \"CSCI 110\", \"term\": \"Spring 2027\", \"sections\": [{\"section_id\": \"CSCI110-01\", \"course\": \"CSCI 110\", \"days\": [\"Mon\", \"Wed\"], \"start\": \"09:25\", \"end\": \"10:40\", \"seats_open\": 12, \"modality\": \"in_person\"}, {\"section_id\": \"CSCI110-02\", \"course\": \"CSCI 110\", \"days\": [\"Tue\", \"Thu\"], \"start\": \"11:10\", \"end\": \"12:25\", \"seats_open\": 5, \"modality\": \"in_person\"}, {\"section_id\": \"CSCI110-03\", \"course\": \"CSCI 110\", \"days\": [\"Mon\", \"Wed\"], \"start\": \"18:00\", \"end\": \"19:15\", \"seats_open\": 20, \"modality\": \"online_sync\"}]}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"course\":\"CSCI 110\",\"status\":\"answered\",\"answer\":[\"CSCI110-03\"]}"
+    },
+    {
+     "model_call": 7,
+     "input_tokens": 915,
+     "tool_results": [
+      {
+       "tool": "find_sections",
+       "result": "{\"course\": \"CSCI 210\", \"term\": \"Spring 2027\", \"sections\": [{\"section_id\": \"CSCI210-01\", \"course\": \"CSCI 210\", \"days\": [\"Mon\", \"Wed\"], \"start\": \"13:00\", \"end\": \"14:15\", \"seats_open\": 8, \"modality\": \"in_person\"}, {\"section_id\": \"CSCI210-02\", \"course\": \"CSCI 210\", \"days\": [\"Tue\", \"Thu\"], \"start\": \"09:25\", \"end\": \"10:40\", \"seats_open\": 3, \"modality\": \"in_person\"}]}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"course\":\"CSCI 210\",\"status\":\"answered\",\"answer\":[\"CSCI210-01\"]}"
+    }
+   ],
+   "id": "multiple_find_section",
+   "kind": "several asks",
+   "problems": []
+  },
+  {
+   "question": "How many open seats are there in CSCI 310-01?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": 6.0,
+     "source": null,
+     "refer_to": null,
+     "explanation": "These are the Spring 2027 sections of CSCI 310."
+    }
+   ],
+   "error": null,
+   "model_calls": 3,
+   "max_input_tokens": 1026,
+   "embedding_calls": 0,
+   "seconds": 4.2,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1026,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"find_section\",\"office\":null,\"date\":null,\"course\":\"CSCI 310\",\"query\":\"How many open seats are there in CSCI 310-01?\"}]}"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 744,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "find_sections",
+       "args": {
+        "course_code": "CSCI 310"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 915,
+     "tool_results": [
+      {
+       "tool": "find_sections",
+       "result": "{\"course\": \"CSCI 310\", \"term\": \"Spring 2027\", \"sections\": [{\"section_id\": \"CSCI310-01\", \"course\": \"CSCI 310\", \"days\": [\"Mon\", \"Wed\"], \"start\": \"09:25\", \"end\": \"10:40\", \"seats_open\": 6, \"modality\": \"in_person\"}, {\"section_id\": \"CSCI310-02\", \"course\": \"CSCI 310\", \"days\": [\"Tue\", \"Thu\"], \"start\": \"13:00\", \"end\": \"14:15\", \"seats_open\": 9, \"modality\": \"in_person\"}]}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"course\":\"CSCI 310\",\"answer\":6}"
+    }
+   ],
+   "id": "seats_open",
+   "kind": "simple lookup",
+   "problems": []
+  },
+  {
+   "question": "Is CSCI 110-02 an online or in-person section?",
+   "parts": [
+    {
+     "status": "answered",
+     "value": "in_person",
+     "source": null,
+     "refer_to": null,
+     "explanation": "These are the Spring 2027 sections of CSCI 110."
+    }
+   ],
+   "error": null,
+   "model_calls": 3,
+   "max_input_tokens": 1026,
+   "embedding_calls": 0,
+   "seconds": 4.9,
+   "trace": [
+    {
+     "model_call": 1,
+     "input_tokens": 1026,
+     "tool_results": [],
+     "tool_calls": [],
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"find_section\",\"office\":null,\"date\":null,\"course\":\"CSCI 110\",\"query\":\"Is CSCI 110-02 an online or in-person section?\"}]}"
+    },
+    {
+     "model_call": 2,
+     "input_tokens": 744,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "find_sections",
+       "args": {
+        "course_code": "CSCI 110"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
+     "input_tokens": 1001,
+     "tool_results": [
+      {
+       "tool": "find_sections",
+       "result": "{\"course\": \"CSCI 110\", \"term\": \"Spring 2027\", \"sections\": [{\"section_id\": \"CSCI110-01\", \"course\": \"CSCI 110\", \"days\": [\"Mon\", \"Wed\"], \"start\": \"09:25\", \"end\": \"10:40\", \"seats_open\": 12, \"modality\": \"in_person\"}, {\"section_id\": \"CSCI110-02\", \"course\": \"CSCI 110\", \"days\": [\"Tue\", \"Thu\"], \"start\": \"11:10\", \"end\": \"12:25\", \"seats_open\": 5, \"modality\": \"in_person\"}, {\"section_id\": \"CSCI110-03\", \"course\": \"CSCI 110\", \"days\": [\"Mon\", \"Wed\"], \"start\": \"18:00\", \"end\": \"19:15\", \"seats_open\": 20, \"modality\": \"online_sync\"}]}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"course\":\"CSCI 110\",\"status\":\"answered\",\"answer\":\"in_person\"}"
+    }
+   ],
+   "id": "online_or_in_person",
+   "kind": "simple lookup",
+   "problems": []
+  }
+ ]
+}
