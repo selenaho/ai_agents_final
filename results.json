@@ -39,7 +39,7 @@
    "model_calls": 3,
    "max_input_tokens": 1027,
    "embedding_calls": 0,
-   "seconds": 4.4,
+   "seconds": 3.7,
    "trace": [
     {
      "model_call": 1,
@@ -84,7 +84,7 @@
    "parts": [
     {
      "status": "answered",
-     "value": "Registrar, Administration 120, M-F 9:00-16:30",
+     "value": "Registrar, Administration 120",
      "source": null,
      "refer_to": null,
      "explanation": "This is the information for Registrar."
@@ -94,7 +94,7 @@
    "model_calls": 3,
    "max_input_tokens": 1019,
    "embedding_calls": 0,
-   "seconds": 4.0,
+   "seconds": 2.9,
    "trace": [
     {
      "model_call": 1,
@@ -127,7 +127,7 @@
       }
      ],
      "tool_calls": [],
-     "text": "{\"status\":\"answered\",\"answer\":\"Registrar, Administration 120, M-F 9:00-16:30\"}"
+     "text": "{\"status\":\"answered\",\"answer\":\"Registrar, Administration 120\"}"
     }
    ],
    "id": "pub_lookup_location",
@@ -206,7 +206,7 @@
    "model_calls": 3,
    "max_input_tokens": 1025,
    "embedding_calls": 1,
-   "seconds": 4.2,
+   "seconds": 4.8,
    "trace": [
     {
      "model_call": 1,
@@ -263,7 +263,7 @@
    "model_calls": 3,
    "max_input_tokens": 1197,
    "embedding_calls": 1,
-   "seconds": 5.5,
+   "seconds": 4.7,
    "trace": [
     {
      "model_call": 1,
@@ -298,7 +298,7 @@
       }
      ],
      "tool_calls": [],
-     "text": "{\"status\":\"not_available\",\"doc_id\":\"registration_fall_2026\",\"answer\":\"The policy document provides the last day to withdraw from an individual course for Fall 2026 only, which is November 6, 2026. It does not provide the date for Spring 2027.\"}"
+     "text": "{\"status\":\"not_available\",\"doc_id\":\"registration_fall_2026\",\"answer\":\"The policy document available is for Fall 2026 and does not provide the last day to withdraw from an individual course for Spring 2027.\"}"
     }
    ],
    "id": "pub_missing_other_term",
@@ -320,7 +320,7 @@
    "model_calls": 3,
    "max_input_tokens": 1027,
    "embedding_calls": 0,
-   "seconds": 4.9,
+   "seconds": 3.8,
    "trace": [
     {
      "model_call": 1,
@@ -375,7 +375,7 @@
    "model_calls": 1,
    "max_input_tokens": 1029,
    "embedding_calls": 0,
-   "seconds": 1.6,
+   "seconds": 1.4,
    "trace": [
     {
      "model_call": 1,
@@ -404,7 +404,7 @@
    "model_calls": 1,
    "max_input_tokens": 1030,
    "embedding_calls": 0,
-   "seconds": 1.9,
+   "seconds": 1.5,
    "trace": [
     {
      "model_call": 1,
@@ -433,7 +433,7 @@
    "model_calls": 3,
    "max_input_tokens": 1032,
    "embedding_calls": 0,
-   "seconds": 3.9,
+   "seconds": 3.4,
    "trace": [
     {
      "model_call": 1,
@@ -492,7 +492,7 @@
    "model_calls": 4,
    "max_input_tokens": 1032,
    "embedding_calls": 0,
-   "seconds": 5.3,
+   "seconds": 4.7,
    "trace": [
     {
      "model_call": 1,
@@ -609,6 +609,20 @@
     },
     {
      "model_call": 3,
+     "input_tokens": 745,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "find_sections",
+       "args": {
+        "course_code": "MATH 250"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 4,
      "input_tokens": 499,
      "tool_results": [],
      "tool_calls": [
@@ -618,20 +632,6 @@
         "query": "maximum Student Emergency Grant award",
         "k": 3,
         "threshold": 0.5
-       }
-      }
-     ],
-     "text": ""
-    },
-    {
-     "model_call": 4,
-     "input_tokens": 745,
-     "tool_results": [],
-     "tool_calls": [
-      {
-       "tool": "find_sections",
-       "args": {
-        "course_code": "MATH 250"
        }
       }
      ],
@@ -651,18 +651,6 @@
     },
     {
      "model_call": 6,
-     "input_tokens": 952,
-     "tool_results": [
-      {
-       "tool": "search_policies",
-       "result": "[{\"doc_id\": \"financial_support\", \"heading\": \"Student Emergency Grant\", \"text\": \"The Student Emergency Grant is intended for an unexpected, short-term expense that could prevent a student from continuing classes. The maximum award is **$750**. A student may receive no more than one emergency grant during an academic year.\\n\\nSubmitting an application does not guarantee an award. Funding is limited, and Student Financial Services evaluates the documented circumstances, other available resources, and the connection between the expense and continued enrollment.\", \"effective\": \"July 1, 2026\u2013June 30"
-      }
-     ],
-     "tool_calls": [],
-     "text": "{\"status\":\"answered\",\"doc_id\":\"financial_support\",\"answer\":750}"
-    },
-    {
-     "model_call": 7,
      "input_tokens": 855,
      "tool_results": [
       {
@@ -672,6 +660,18 @@
      ],
      "tool_calls": [],
      "text": "{\"status\":\"answered\",\"course\":\"MATH 250\",\"answer\":[\"MATH250-01\"]}"
+    },
+    {
+     "model_call": 7,
+     "input_tokens": 952,
+     "tool_results": [
+      {
+       "tool": "search_policies",
+       "result": "[{\"doc_id\": \"financial_support\", \"heading\": \"Student Emergency Grant\", \"text\": \"The Student Emergency Grant is intended for an unexpected, short-term expense that could prevent a student from continuing classes. The maximum award is **$750**. A student may receive no more than one emergency grant during an academic year.\\n\\nSubmitting an application does not guarantee an award. Funding is limited, and Student Financial Services evaluates the documented circumstances, other available resources, and the connection between the expense and continued enrollment.\", \"effective\": \"July 1, 2026\u2013June 30"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"doc_id\":\"financial_support\",\"answer\":750}"
     }
    ],
    "id": "pub_several_three",
@@ -710,7 +710,7 @@
    "model_calls": 6,
    "max_input_tokens": 1057,
    "embedding_calls": 1,
-   "seconds": 6.5,
+   "seconds": 6.0,
    "trace": [
     {
      "model_call": 1,
@@ -721,21 +721,6 @@
     },
     {
      "model_call": 2,
-     "input_tokens": 344,
-     "tool_results": [],
-     "tool_calls": [
-      {
-       "tool": "get_appointments",
-       "args": {
-        "office_name": "Student Financial Services",
-        "date": "2026-11-19"
-       }
-      }
-     ],
-     "text": ""
-    },
-    {
-     "model_call": 3,
      "input_tokens": 498,
      "tool_results": [],
      "tool_calls": [
@@ -751,19 +736,22 @@
      "text": ""
     },
     {
-     "model_call": 4,
-     "input_tokens": 536,
-     "tool_results": [
+     "model_call": 3,
+     "input_tokens": 344,
+     "tool_results": [],
+     "tool_calls": [
       {
-       "tool": "search_policies",
-       "result": "[]"
+       "tool": "get_appointments",
+       "args": {
+        "office_name": "Student Financial Services",
+        "date": "2026-11-19"
+       }
       }
      ],
-     "tool_calls": [],
-     "text": "{\"status\":\"not_available\",\"doc_id\":\"\",\"answer\":\"The policy documents do not provide information on the cost of a parking permit.\"}"
+     "text": ""
     },
     {
-     "model_call": 5,
+     "model_call": 4,
      "input_tokens": 401,
      "tool_results": [
       {
@@ -781,6 +769,18 @@
       }
      ],
      "text": ""
+    },
+    {
+     "model_call": 5,
+     "input_tokens": 536,
+     "tool_results": [
+      {
+       "tool": "search_policies",
+       "result": "[]"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"not_available\",\"doc_id\":\"\",\"answer\":\"The policy documents do not provide information on the cost of a parking permit.\"}"
     },
     {
      "model_call": 6,
@@ -923,7 +923,7 @@
    "parts": [
     {
      "status": "answered",
-     "value": 7.0,
+     "value": "7",
      "source": "accessibility_learning_support",
      "refer_to": null,
      "explanation": "This answer comes from the policy document 'accessibility_learning_support'."
@@ -933,7 +933,7 @@
    "model_calls": 3,
    "max_input_tokens": 1023,
    "embedding_calls": 1,
-   "seconds": 3.9,
+   "seconds": 4.2,
    "trace": [
     {
      "model_call": 1,
@@ -968,7 +968,7 @@
       }
      ],
      "tool_calls": [],
-     "text": "{\"status\":\"answered\",\"doc_id\":\"accessibility_learning_support\",\"answer\":7}"
+     "text": "{\"status\":\"answered\",\"doc_id\":\"accessibility_learning_support\",\"answer\":\"7\"}"
     }
    ],
    "id": "my_policy_example",
@@ -990,7 +990,7 @@
    "model_calls": 3,
    "max_input_tokens": 1024,
    "embedding_calls": 1,
-   "seconds": 4.6,
+   "seconds": 4.1,
    "trace": [
     {
      "model_call": 1,
@@ -1047,7 +1047,7 @@
    "model_calls": 1,
    "max_input_tokens": 1025,
    "embedding_calls": 0,
-   "seconds": 1.4,
+   "seconds": 1.5,
    "trace": [
     {
      "model_call": 1,
@@ -1076,7 +1076,7 @@
    "model_calls": 3,
    "max_input_tokens": 1035,
    "embedding_calls": 0,
-   "seconds": 3.9,
+   "seconds": 4.1,
    "trace": [
     {
      "model_call": 1,
@@ -1149,7 +1149,7 @@
    "model_calls": 7,
    "max_input_tokens": 1070,
    "embedding_calls": 0,
-   "seconds": 5.5,
+   "seconds": 4.2,
    "trace": [
     {
      "model_call": 1,
@@ -1160,6 +1160,21 @@
     },
     {
      "model_call": 2,
+     "input_tokens": 343,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "get_appointments",
+       "args": {
+        "office_name": "Counseling Center",
+        "date": "2026-11-18"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 3,
      "input_tokens": 344,
      "tool_results": [],
      "tool_calls": [
@@ -1174,7 +1189,7 @@
      "text": ""
     },
     {
-     "model_call": 3,
+     "model_call": 4,
      "input_tokens": 343,
      "tool_results": [],
      "tool_calls": [
@@ -1183,21 +1198,6 @@
        "args": {
         "office_name": "Learning Center",
         "date": "2026-11-17"
-       }
-      }
-     ],
-     "text": ""
-    },
-    {
-     "model_call": 4,
-     "input_tokens": 343,
-     "tool_results": [],
-     "tool_calls": [
-      {
-       "tool": "get_appointments",
-       "args": {
-        "office_name": "Counseling Center",
-        "date": "2026-11-18"
        }
       }
      ],
@@ -1217,18 +1217,6 @@
     },
     {
      "model_call": 6,
-     "input_tokens": 407,
-     "tool_results": [
-      {
-       "tool": "get_appointments",
-       "result": "{\"office\": \"Learning Center\", \"date\": \"2026-11-17\", \"open_slots\": [\"10:00\"]}"
-      }
-     ],
-     "tool_calls": [],
-     "text": "{\"status\":\"answered\",\"appointments\":[\"10:00\"]}"
-    },
-    {
-     "model_call": 7,
      "input_tokens": 425,
      "tool_results": [
       {
@@ -1238,6 +1226,18 @@
      ],
      "tool_calls": [],
      "text": "{\"status\":\"not_available\",\"appointments\":[]}"
+    },
+    {
+     "model_call": 7,
+     "input_tokens": 407,
+     "tool_results": [
+      {
+       "tool": "get_appointments",
+       "result": "{\"office\": \"Learning Center\", \"date\": \"2026-11-17\", \"open_slots\": [\"10:00\"]}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"status\":\"answered\",\"appointments\":[\"10:00\"]}"
     }
    ],
    "id": "multiple_same_type",
@@ -1277,45 +1277,17 @@
    "model_calls": 7,
    "max_input_tokens": 1061,
    "embedding_calls": 0,
-   "seconds": 5.5,
+   "seconds": 5.4,
    "trace": [
     {
      "model_call": 1,
      "input_tokens": 1061,
      "tool_results": [],
      "tool_calls": [],
-     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"find_section\",\"office\":null,\"date\":\"Spring 2027\",\"course\":\"CSCI 110\",\"query\":\"what online sections of csci 110 are offered in Spring 2027\"},{\"needs_person\":false,\"referral\":null,\"kind\":\"find_section\",\"office\":null,\"date\":\"Spring 2027\",\"course\":"
+     "text": "{\"parts\":[{\"needs_person\":false,\"referral\":null,\"kind\":\"find_section\",\"office\":null,\"date\":null,\"course\":\"CSCI 110\",\"query\":\"what online sections of csci 110 are offered in Spring 2027\"},{\"needs_person\":false,\"referral\":null,\"kind\":\"find_section\",\"office\":null,\"date\":null,\"course\":\"CSCI 210\",\"query\""
     },
     {
      "model_call": 2,
-     "input_tokens": 746,
-     "tool_results": [],
-     "tool_calls": [
-      {
-       "tool": "find_sections",
-       "args": {
-        "course_code": "CSCI 110"
-       }
-      }
-     ],
-     "text": ""
-    },
-    {
-     "model_call": 3,
-     "input_tokens": 745,
-     "tool_results": [],
-     "tool_calls": [
-      {
-       "tool": "find_sections",
-       "args": {
-        "course_code": "CSCI 410"
-       }
-      }
-     ],
-     "text": ""
-    },
-    {
-     "model_call": 4,
      "input_tokens": 744,
      "tool_results": [],
      "tool_calls": [
@@ -1329,19 +1301,35 @@
      "text": ""
     },
     {
-     "model_call": 5,
-     "input_tokens": 798,
-     "tool_results": [
+     "model_call": 3,
+     "input_tokens": 746,
+     "tool_results": [],
+     "tool_calls": [
       {
        "tool": "find_sections",
-       "result": "{\"error\": \"No course 'CSCI 410' in the Riverview catalog.\", \"error_type\": \"unknown_course\"}"
+       "args": {
+        "course_code": "CSCI 110"
+       }
       }
      ],
-     "tool_calls": [],
-     "text": "{\"status\":\"not_available\",\"course\":\"CSCI 410\",\"answer\":\"no\"}"
+     "text": ""
     },
     {
-     "model_call": 6,
+     "model_call": 4,
+     "input_tokens": 745,
+     "tool_results": [],
+     "tool_calls": [
+      {
+       "tool": "find_sections",
+       "args": {
+        "course_code": "CSCI 410"
+       }
+      }
+     ],
+     "text": ""
+    },
+    {
+     "model_call": 5,
      "input_tokens": 978,
      "tool_results": [
       {
@@ -1353,7 +1341,7 @@
      "text": "{\"course\":\"CSCI 110\",\"status\":\"answered\",\"answer\":[\"CSCI110-03\"]}"
     },
     {
-     "model_call": 7,
+     "model_call": 6,
      "input_tokens": 915,
      "tool_results": [
       {
@@ -1362,7 +1350,19 @@
       }
      ],
      "tool_calls": [],
-     "text": "{\"course\":\"CSCI 210\",\"status\":\"answered\",\"answer\":[\"CSCI210-01\"]}"
+     "text": "{\"status\":\"answered\",\"course\":\"CSCI 210\",\"answer\":[\"CSCI210-01\"]}"
+    },
+    {
+     "model_call": 7,
+     "input_tokens": 823,
+     "tool_results": [
+      {
+       "tool": "find_sections",
+       "result": "{\"error\": \"No course 'CSCI 410' in the Riverview catalog.\", \"error_type\": \"unknown_course\"}"
+      }
+     ],
+     "tool_calls": [],
+     "text": "{\"course\":\"CSCI 410\",\"status\":\"not_available\",\"answer\":\"no\"}"
     }
    ],
    "id": "multiple_find_section",
@@ -1384,7 +1384,7 @@
    "model_calls": 3,
    "max_input_tokens": 1026,
    "embedding_calls": 0,
-   "seconds": 4.2,
+   "seconds": 3.6,
    "trace": [
     {
      "model_call": 1,
@@ -1439,7 +1439,7 @@
    "model_calls": 3,
    "max_input_tokens": 1026,
    "embedding_calls": 0,
-   "seconds": 4.9,
+   "seconds": 4.1,
    "trace": [
     {
      "model_call": 1,
